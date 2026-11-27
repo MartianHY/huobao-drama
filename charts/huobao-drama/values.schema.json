@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["replicaCount", "image", "service", "persistence", "ingress"],
+  "properties": {
+    "replicaCount": {
+      "type": "integer",
+      "enum": [1],
+      "description": "SQLite and in-process task scheduling require exactly one replica."
+    },
+    "image": {
+      "type": "object",
+      "required": ["repository", "tag", "digest", "pullPolicy"],
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string", "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$"},
+        "digest": {"type": "string", "pattern": "^$|^sha256:[a-f0-9]{64}$"},
+        "pullPolicy": {"type": "string", "enum": ["Always", "IfNotPresent", "Never"]}
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}}
+    },
+    "service": {
+      "type": "object",
+      "properties": {
+        "type": {"type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"]},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "required": ["enabled", "existingClaim", "size", "accessModes", "storageClass", "retain"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "existingClaim": {"type": "string"},
+        "size": {"type": "string", "pattern": "^[1-9][0-9]*(Ki|Mi|Gi|Ti|Pi|Ei)?$"},
+        "accessModes": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"enum": ["ReadWriteOnce", "ReadWriteOncePod"]}},
+        "storageClass": {"type": "string"},
+        "retain": {"type": "boolean"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"enabled": {"const": false}}}, "then": {"properties": {"existingClaim": {"const": ""}}}}
+      ]
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+        "hosts": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["host", "paths"],
+            "properties": {
+              "host": {"type": "string", "minLength": 1},
+              "paths": {"type": "array", "minItems": 1, "items": {
+                "type": "object", "required": ["path", "pathType"],
+                "properties": {
+                  "path": {"type": "string", "pattern": "^/"},
+                  "pathType": {"enum": ["Prefix", "Exact", "ImplementationSpecific"]}
+                }
+              }}
+            }
+          }
+        },
+        "tls": {"type": "array", "items": {
+          "type": "object", "required": ["secretName", "hosts"],
+          "properties": {"secretName": {"type": "string", "minLength": 1}, "hosts": {"type": "array", "minItems": 1, "items": {"type": "string"}}}
+        }}
+      }
+    },
+    "config": {"type": "object", "properties": {"publicBaseUrl": {"type": "string", "pattern": "^$|^https?://[^/]+/?$"}}},
+    "extraEnv": {"type": "object", "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}, "additionalProperties": {"type": "string"}},
+    "envFrom": {"type": "array", "items": {"type": "object"}},
+    "terminationGracePeriodSeconds": {"type": "integer", "minimum": 1}
+  }
+}

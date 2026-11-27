@@ -1,0 +1,26 @@
+{{- $reserved := list "NODE_ENV" "PORT" "HUOBAO_DATA_DIR" "SQLITE_PATH" "STORAGE_PATH" "WORKSPACE_PATH" "FRONTEND_DIST" "FFMPEG_BIN" "FFPROBE_BIN" "PUBLIC_BASE_URL" -}}
+{{- range $key, $value := .Values.extraEnv -}}
+{{- if has $key $reserved -}}
+{{- fail (printf "extraEnv.%s is reserved; use config values where available" $key) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "huobao-drama.fullname" . }}
+  labels:
+    {{- include "huobao-drama.labels" . | nindent 4 }}
+data:
+  NODE_ENV: "production"
+  PORT: "5679"
+  HUOBAO_DATA_DIR: "/app/data"
+  SQLITE_PATH: "/app/data/huobao.sqlite3"
+  STORAGE_PATH: "/app/data/static"
+  WORKSPACE_PATH: "/app/data/workspace"
+  FRONTEND_DIST: "/app/frontend-dist"
+  FFMPEG_BIN: "/usr/bin/ffmpeg"
+  FFPROBE_BIN: "/usr/bin/ffprobe"
+  PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}
+  {{- range $key, $value := .Values.extraEnv }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

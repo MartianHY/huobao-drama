@@ -1,0 +1,19 @@
+火宝短剧已提交部署（单副本 / Recreate）。
+
+检查状态：
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ include "huobao-drama.fullname" . }}
+
+本地访问：
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "huobao-drama.fullname" . }} 5679:{{ .Values.service.port }}
+  http://localhost:5679
+
+{{- if not .Values.persistence.enabled }}
+注意：当前使用 emptyDir，Pod 删除后数据库、素材和工作区全部丢失。
+{{- else }}
+数据卷：{{ default (include "huobao-drama.fullname" .) .Values.persistence.existingClaim }} -> /app/data
+{{- if and (not .Values.persistence.existingClaim) .Values.persistence.retain }}
+卸载时保留 PVC；重新安装使用 persistence.existingClaim 指定此名称。
+{{- end }}
+{{- end }}
+
+首次访问请在「设置」页配置 AI 服务。Kubernetes 更新通过 helm upgrade 管理。

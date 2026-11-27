@@ -9,6 +9,7 @@ desktop/build
 desktop/dist
 desktop/release
 release
+/dist
 
 # 运行时数据（绝不能进镜像：SQLite + 生成的媒体文件）
 data

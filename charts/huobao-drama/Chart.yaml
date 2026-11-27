@@ -1,0 +1,10 @@
+apiVersion: v2
+name: huobao-drama
+description: 火宝短剧，包含前端、API、SQLite 和媒体处理的一体化部署
+type: application
+version: 0.1.0
+appVersion: "dev"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/chatfire-AI/huobao-drama
+sources:
+  - https://github.com/chatfire-AI/huobao-drama

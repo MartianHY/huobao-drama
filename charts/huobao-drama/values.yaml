@@ -1,0 +1,101 @@
+# SQLite + 进程内任务调度仅支持单副本；不可配置 HPA。
+replicaCount: 1
+
+image:
+  repository: huobao/huobao-drama
+  # 留空使用 Chart.appVersion（dev），与 make docker 的默认输出一致。
+  # 正式部署请指定自己已推送的不可变版本标签或 digest。
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 5679
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: drama.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# 包含 SQLite、static 图片/视频、workspace 技能和提示词。
+persistence:
+  enabled: true
+  existingClaim: ""
+  size: 20Gi
+  accessModes:
+    - ReadWriteOnce
+  # 空字符串使用集群默认 StorageClass；"-" 显式禁用动态分配。
+  storageClass: ""
+  # 卸载保留 Chart 创建的 PVC；重新安装时用 existingClaim 接回。
+  retain: true
+  annotations: {}
+
+config:
+  # 公网引用 /static 资源时需要；使用域名根路径，不加 /api 或 /static。
+  publicBaseUrl: ""
+
+# 非敏感环境变量。固定的数据路径、端口等不允许覆盖。
+extraEnv: {}
+# 例如 [{secretRef: {name: huobao-env}}]；Secret 由管理员提前创建。
+# AI Key/模型配置仍需在应用设置页写入数据库。
+envFrom: []
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "2"
+    memory: 4Gi
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  seccompProfile:
+    type: RuntimeDefault
+
+terminationGracePeriodSeconds: 60
+startupProbe:
+  httpGet:
+    path: /api/v1/health
+    port: http
+  periodSeconds: 5
+  timeoutSeconds: 5
+  failureThreshold: 60
+readinessProbe:
+  httpGet:
+    path: /api/v1/health
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+livenessProbe:
+  httpGet:
+    path: /api/v1/health
+    port: http
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 6
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
