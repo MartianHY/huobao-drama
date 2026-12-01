@@ -10,7 +10,10 @@ DOCKERFILE ?= Dockerfile
 PLATFORM ?=
 PLATFORMS ?= linux/amd64,linux/arm64
 APT_MIRROR ?= http://deb.debian.org
+NPM_REGISTRY ?= https://registry.npmjs.org
+NPM_FETCH_TIMEOUT ?= 60000
 DOCKER_BUILD_ARGS ?=
+IMAGE_BUILD_ARGS = --build-arg "HUOBAO_VERSION=$(VERSION)" --build-arg "APT_MIRROR=$(APT_MIRROR)" --build-arg "NPM_REGISTRY=$(NPM_REGISTRY)" --build-arg "NPM_FETCH_TIMEOUT=$(NPM_FETCH_TIMEOUT)"
 CHART ?= charts/huobao-drama
 RELEASE ?= huobao-drama
 NAMESPACE ?= huobao-drama
@@ -23,16 +26,17 @@ help: ## 显示命令及常用参数
 	@awk 'BEGIN {FS = ":.*## "; print "用法: make <target> [VARIABLE=value]"} /^[a-zA-Z-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo '镜像: IMAGE_REPOSITORY=huobao/huobao-drama VERSION=dev IMAGE_TAG=$$(VERSION)'
 	@echo '构建: PLATFORM=linux/amd64 APT_MIRROR=http://deb.debian.org DOCKER_BUILD_ARGS=...'
+	@echo 'npm: NPM_REGISTRY=https://registry.npmjs.org NPM_FETCH_TIMEOUT=60000（毫秒）'
 	@echo 'Helm: VALUES=/path/to/values.yaml RELEASE=huobao-drama NAMESPACE=huobao-drama'
 
 docker: ## 构建单架构镜像并加载到本地 Docker（默认当前架构）
-	$(DOCKER) build --file "$(DOCKERFILE)" --tag "$(IMAGE)" $(if $(PLATFORM),--platform "$(PLATFORM)") --build-arg "HUOBAO_VERSION=$(VERSION)" --build-arg "APT_MIRROR=$(APT_MIRROR)" $(DOCKER_BUILD_ARGS) .
+	$(DOCKER) build --file "$(DOCKERFILE)" --tag "$(IMAGE)" $(if $(PLATFORM),--platform "$(PLATFORM)") $(IMAGE_BUILD_ARGS) $(DOCKER_BUILD_ARGS) .
 
 docker-push: ## 推送本地已构建的镜像（需先 make docker 和 docker login）
 	$(DOCKER) push "$(IMAGE)"
 
 docker-multiarch: ## 使用 buildx 构建并推送 amd64/arm64 镜像（需先 docker login）
-	$(DOCKER) buildx build --file "$(DOCKERFILE)" --platform "$(PLATFORMS)" --tag "$(IMAGE)" --build-arg "HUOBAO_VERSION=$(VERSION)" --build-arg "APT_MIRROR=$(APT_MIRROR)" $(DOCKER_BUILD_ARGS) --push .
+	$(DOCKER) buildx build --file "$(DOCKERFILE)" --platform "$(PLATFORMS)" --tag "$(IMAGE)" $(IMAGE_BUILD_ARGS) $(DOCKER_BUILD_ARGS) --push .
 
 helm-lint: ## 严格检查 Helm Chart，可通过 VALUES 指定覆盖文件
 	$(HELM) lint "$(CHART)" --strict $(if $(VALUES),--values "$(VALUES)")

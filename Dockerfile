@@ -2,25 +2,41 @@
 
 # ===== 前端构建：Nuxt generate 产出静态站点 =====
 FROM node:22-bookworm-slim AS frontend-build
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG NPM_FETCH_TIMEOUT=60000
+ENV npm_config_registry=${NPM_REGISTRY} \
+    npm_config_fetch_timeout=${NPM_FETCH_TIMEOUT} \
+    npm_config_fetch_retries=2 \
+    npm_config_fetch_retry_mintimeout=1000 \
+    npm_config_fetch_retry_maxtimeout=10000
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-# lockfile 的 resolved 可能指向带鉴权的私有 registry（开发者本机 .npmrc），镜像内会 401。
-# 构建期删除 resolved 字段（integrity 校验不受影响），让 npm 统一走公共 registry
-RUN node -e "const fs=require('fs');const l=JSON.parse(fs.readFileSync('package-lock.json'));for(const p of Object.values(l.packages||{}))delete p.resolved;fs.writeFileSync('package-lock.json',JSON.stringify(l,null,2))" \
-  && npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
+COPY docker/prepare-dependencies.cjs /build/prepare-dependencies.cjs
+RUN --mount=type=cache,id=huobao-frontend-npm,target=/root/.npm \
+    node /build/prepare-dependencies.cjs frontend \
+  && npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run generate
 
 # ===== 后端构建：安装依赖（含原生模块编译） =====
 FROM node:22-bookworm AS backend-build
+ARG NPM_REGISTRY=https://registry.npmjs.org
+ARG NPM_FETCH_TIMEOUT=60000
+ENV npm_config_registry=${NPM_REGISTRY} \
+    npm_config_fetch_timeout=${NPM_FETCH_TIMEOUT} \
+    npm_config_fetch_retries=2 \
+    npm_config_fetch_retry_mintimeout=1000 \
+    npm_config_fetch_retry_maxtimeout=10000
 WORKDIR /build/backend
 COPY backend/package.json backend/package-lock.json ./
-RUN node -e "const fs=require('fs');const l=JSON.parse(fs.readFileSync('package-lock.json'));for(const p of Object.values(l.packages||{}))delete p.resolved;fs.writeFileSync('package-lock.json',JSON.stringify(l,null,2))" \
-  && npm ci --no-audit --no-fund --registry=https://registry.npmjs.org
-COPY backend/ ./
-# 运行时与既有服务器部署一致走 tsx（源码存在 bundler 风格无扩展名 import，tsc 产物 node 直跑不可行）；
-# tsx 是 devDependency，prune 后单独补装
-RUN npm prune --omit=dev && npm i tsx@^4.21.0 --no-save --no-audit --no-fund --registry=https://registry.npmjs.org
+COPY docker/prepare-dependencies.cjs /build/prepare-dependencies.cjs
+RUN --mount=type=cache,id=huobao-backend-npm,target=/root/.npm \
+    node /build/prepare-dependencies.cjs backend \
+  && npm install --package-lock-only --ignore-scripts --no-audit --no-fund \
+  && npm ci --omit=dev --no-audit --no-fund
+# 源码变动不再触发依赖重装；保留上一步生成的容器专用 package.json。
+COPY backend/src ./src
+COPY backend/tsconfig.json ./tsconfig.json
 
 # ===== 运行时 =====
 FROM node:22-bookworm-slim
@@ -38,12 +54,14 @@ ENV NODE_ENV=production \
 # ffprobe-static 不包含 Linux ARM64 二进制；两个架构统一使用系统媒体工具。
 # 默认使用官方源，国内构建可传 --build-arg APT_MIRROR=http://mirrors.aliyun.com
 ARG APT_MIRROR=http://deb.debian.org
-RUN sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
-  && apt-get -o Acquire::Retries=5 update \
-  && (apt-get -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg ca-certificates \
-      || (sleep 2 && apt-get -o Acquire::Retries=5 install -y --fix-missing --no-install-recommends ffmpeg ca-certificates) \
-      || (sleep 3 && apt-get -o Acquire::Retries=5 install -y --fix-missing --no-install-recommends ffmpeg ca-certificates)) \
-  && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN --mount=type=cache,id=huobao-apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=huobao-apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+  && sed -i "s|http://deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
+  && printf 'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' > /etc/apt/apt.conf.d/80huobao-network \
+  && apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates
 
 WORKDIR /app
 COPY --from=backend-build /build/backend/src ./backend/src

@@ -35,11 +35,24 @@ make docker-push IMAGE_REPOSITORY=registry.example.com/team/huobao-drama VERSION
 # 此目标会直接推送镜像到仓库，不加载到本地 Docker。
 make docker-multiarch IMAGE_REPOSITORY=registry.example.com/team/huobao-drama VERSION=1.0.0
 
-# 可选：替换运行时 Debian apt 镜像源，或追加构建参数。
-make docker APT_MIRROR=http://mirrors.aliyun.com DOCKER_BUILD_ARGS=--no-cache
+# 国内服务器可同时替换 Debian 和 npm 下载源，保留构建缓存。
+make docker APT_MIRROR=http://mirrors.aliyun.com \
+  NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
 `make docker` 复用现有多阶段构建（前端 `npm run generate` + 后端依赖 + 系统 FFmpeg），不需要在宿主机安装 Node.js。使用不可变版本标签；Chart 也支持 `image.digest=sha256:...`，设置后优先于 tag。
+
+### 构建下载缓慢
+
+如果 apt 安装 FFmpeg 或 `npm ci` 耗时十几分钟，可中断当前构建，使用上面的 `APT_MIRROR` 和 `NPM_REGISTRY` 参数重试；镜像源需从构建机器网络可访问。`APT_MIRROR` 为站点根地址，不带 `/debian`，需要同时提供 `/debian` 和 `/debian-security`。若 HTTPS apt 源遇到缺少 CA 证书，可先使用 HTTP 源；apt 仍校验仓库签名。
+
+构建需要启用 BuildKit（现代 Docker 默认支持；旧环境可设置 `DOCKER_BUILDKIT=1`）。Dockerfile 使用 [BuildKit 缓存挂载](https://docs.docker.com/build/cache/optimize/)复用 npm tarball、apt 索引和软件包；即使失败后重试也可利用已下载文件，同一个 builder 中生效。通常不要添加 `--no-cache`，它会强制镜像层重建，虽然下载缓存仍可使用；`docker builder prune` 可能清除下载缓存。首次更改构建参数/依赖安装逻辑会使相关镜像层重新构建。
+
+后端容器专用依赖不安装 `ffmpeg-static` / `ffprobe-static`，使用镜像内的 `/usr/bin/ffmpeg` 和 `/usr/bin/ffprobe`，避免额外 GitHub 下载；只安装生产依赖，并将已锁定的 tsx 作为运行入口。宿主机的 package.json/lockfile 不变，本地与桌面版仍使用原有媒体依赖。有效 tarball 地址和 integrity 被保留，历史私有 registry 地址则在镜像内重新解析。
+
+npm 单次请求超时默认 60 秒，重试 2 次，可通过 `NPM_FETCH_TIMEOUT=120000` 调整超时（毫秒）。这不会限制整个安装总时长，也不限制所有依赖自身的安装脚本。apt 请求超时为 30 秒、重试 2 次。`npm warn deprecated` 和 peer dependency 警告本身不表示安装失败，需关注最后的 `npm error`、下载超时或退出码。
+
+排查时使用 `DOCKER_BUILD_ARGS=--progress=plain` 显示阶段日志。Compose 源码构建也支持同名环境变量，例如 `APT_MIRROR=http://mirrors.aliyun.com NPM_REGISTRY=https://registry.npmmirror.com docker compose build app`。
 
 ## 3. 最小安装与访问
 

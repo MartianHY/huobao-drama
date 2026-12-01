@@ -15,6 +15,9 @@ services:
       args:
         # 构建时注入版本号（发布镜像时务必指定，如 HUOBAO_VERSION=1.2.0）
         HUOBAO_VERSION: ${HUOBAO_VERSION:-dev}
+        APT_MIRROR: ${APT_MIRROR:-http://deb.debian.org}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        NPM_FETCH_TIMEOUT: ${NPM_FETCH_TIMEOUT:-60000}
     ports:
       - "5679:5679"
     environment:
