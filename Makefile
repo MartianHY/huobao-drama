@@ -2,7 +2,7 @@
 
 DOCKER ?= docker
 HELM ?= helm
-IMAGE_REPOSITORY ?= huobao/huobao-drama
+IMAGE_REPOSITORY ?= harbor.netnic.cn/ai-hub/huobao-drama
 VERSION ?= dev
 IMAGE_TAG ?= $(VERSION)
 IMAGE := $(IMAGE_REPOSITORY):$(IMAGE_TAG)
@@ -24,15 +24,16 @@ CHART_OUTPUT ?= dist/charts
 
 help: ## 显示命令及常用参数
 	@awk 'BEGIN {FS = ":.*## "; print "用法: make <target> [VARIABLE=value]"} /^[a-zA-Z-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-	@echo '镜像: IMAGE_REPOSITORY=huobao/huobao-drama VERSION=dev IMAGE_TAG=$$(VERSION)'
+	@echo '镜像: IMAGE_REPOSITORY=harbor.netnic.cn/ai-hub/huobao-drama VERSION=dev IMAGE_TAG=$$(VERSION)'
 	@echo '构建: PLATFORM=linux/amd64 APT_MIRROR=http://deb.debian.org DOCKER_BUILD_ARGS=...'
 	@echo 'npm: NPM_REGISTRY=https://registry.npmjs.org NPM_FETCH_TIMEOUT=60000（毫秒）'
 	@echo 'Helm: VALUES=/path/to/values.yaml RELEASE=huobao-drama NAMESPACE=huobao-drama'
 
-docker: ## 构建单架构镜像并加载到本地 Docker（默认当前架构）
+docker: ## 构建并推送单架构镜像到自建仓库（需先 docker login）
 	$(DOCKER) build --file "$(DOCKERFILE)" --tag "$(IMAGE)" $(if $(PLATFORM),--platform "$(PLATFORM)") $(IMAGE_BUILD_ARGS) $(DOCKER_BUILD_ARGS) .
+	$(DOCKER) push "$(IMAGE)"
 
-docker-push: ## 推送本地已构建的镜像（需先 make docker 和 docker login）
+docker-push: ## 单独推送本地已有镜像（make docker 已包含推送）
 	$(DOCKER) push "$(IMAGE)"
 
 docker-multiarch: ## 使用 buildx 构建并推送 amd64/arm64 镜像（需先 docker login）

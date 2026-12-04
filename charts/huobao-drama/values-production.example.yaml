@@ -1,6 +1,6 @@
 # 复制到代码区外的部署目录，替换镜像、域名、StorageClass 和证书后使用。
 image:
-  repository: registry.example.com/team/huobao-drama
+  repository: harbor.netnic.cn/ai-hub/huobao-drama
   tag: "1.0.0"
 
 # 私有仓库使用同 namespace 中预先创建的拉取凭据。

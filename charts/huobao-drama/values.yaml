@@ -2,7 +2,7 @@
 replicaCount: 1
 
 image:
-  repository: huobao/huobao-drama
+  repository: harbor.netnic.cn/ai-hub/huobao-drama
   # 留空使用 Chart.appVersion（dev），与 make docker 的默认输出一致。
   # 正式部署请指定自己已推送的不可变版本标签或 digest。
   tag: ""

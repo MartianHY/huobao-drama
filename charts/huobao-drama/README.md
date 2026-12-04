@@ -1,6 +1,6 @@
 # 火宝短剧 Kubernetes / Helm 部署
 
-本 Chart 复用仓库根目录的 Dockerfile，将 Nuxt 静态前端、Hono API、SQLite、FFmpeg 部署在同一个 Pod。默认单副本、ClusterIP Service、20Gi PVC，Ingress 默认关闭。镜像默认 `huobao/huobao-drama:dev`，与 `make docker` 默认产物一致；该标签需要自行构建和提供，正式环境请覆盖为已经推送的版本。
+本 Chart 复用仓库根目录的 Dockerfile，将 Nuxt 静态前端、Hono API、SQLite、FFmpeg 部署在同一个 Pod。默认单副本、ClusterIP Service、20Gi PVC，Ingress 默认关闭。镜像默认 `harbor.netnic.cn/ai-hub/huobao-drama:dev`，与 `make docker` 默认产物一致；该标签需要自行构建并推送，正式环境请覆盖为已经推送的版本。
 
 ## 1. 前置条件与部署约束
 
@@ -15,25 +15,23 @@
 以下命令均在仓库根目录执行。`make` 或 `make help` 显示所有入口。
 
 ```bash
-# 本机构建；VERSION 同时注入镜像内 HUOBAO_VERSION，供 health/更新页显示。
-make docker
+docker login harbor.netnic.cn
 
-# 示例：为 x86 Kubernetes 节点构建，镜像与应用版本均为 1.0.0。
-# 将地址与版本替换为自己的实际值。
-make docker IMAGE_REPOSITORY=registry.example.com/team/huobao-drama \
-  VERSION=1.0.0 PLATFORM=linux/amd64
+# 构建完成后自动推送到 harbor.netnic.cn/ai-hub/huobao-drama:1.0.0。
+# VERSION 同时注入应用版本号；示例为 x86 Kubernetes 节点构建。
+make docker VERSION=1.0.0 PLATFORM=linux/amd64
 
-docker login registry.example.com
-make docker-push IMAGE_REPOSITORY=registry.example.com/team/huobao-drama VERSION=1.0.0
+# 仅需重新推送本地已有镜像时使用，无需重复构建。
+make docker-push VERSION=1.0.0
 ```
 
-`IMAGE_TAG` 默认等于 `VERSION`，可单独覆盖；仅修改 `IMAGE_TAG` 不会修改应用内版本号。`PLATFORM` 留空时使用本机构建架构，Apple Silicon 默认产生 arm64 镜像，部署到 x86 节点请明确指定 `linux/amd64`。
+`make docker` 先构建并保留本地镜像，成功后自动推送；构建失败不会执行推送。`IMAGE_REPOSITORY` 可覆盖默认仓库；改用其他仓库时先登录相应地址。`IMAGE_TAG` 默认等于 `VERSION`，可单独覆盖；仅修改 `IMAGE_TAG` 不会修改应用内版本号。`PLATFORM` 留空时使用本机构建架构，Apple Silicon 默认产生 arm64 镜像，部署到 x86 节点请明确指定 `linux/amd64`。
 
 如需同时支持 amd64 和 arm64，先准备支持多架构的 buildx builder，再执行：
 
 ```bash
 # 此目标会直接推送镜像到仓库，不加载到本地 Docker。
-make docker-multiarch IMAGE_REPOSITORY=registry.example.com/team/huobao-drama VERSION=1.0.0
+make docker-multiarch VERSION=1.0.0
 
 # 国内服务器可同时替换 Debian 和 npm 下载源，保留构建缓存。
 make docker APT_MIRROR=http://mirrors.aliyun.com \
@@ -62,7 +60,7 @@ kubectl get storageclass
 
 helm upgrade --install huobao-drama ./charts/huobao-drama \
   --namespace huobao-drama --create-namespace \
-  --set image.repository=registry.example.com/team/huobao-drama \
+  --set image.repository=harbor.netnic.cn/ai-hub/huobao-drama \
   --set-string image.tag=1.0.0 \
   --wait --timeout 10m
 
@@ -74,7 +72,7 @@ kubectl -n huobao-drama port-forward svc/huobao-drama 5679:5679
 
 私有镜像仓库需要先在 `huobao-drama` namespace 创建镜像拉取 Secret（使用组织已有的凭据管理流程），在 values 中设置 `imagePullSecrets: [{name: registry-credentials}]`。拉取 Secret、TLS Secret、已有 PVC 均需与 release 在同一 namespace。
 
-本地 kind/minikube 不会自动使用宿主机 Docker 镜像：可通过 `kind load docker-image huobao/huobao-drama:dev --name <集群名>` 或 `minikube image load huobao/huobao-drama:dev` 导入，并确保镜像架构匹配节点。
+本地 kind/minikube 不会自动使用宿主机 Docker 镜像：可通过 `kind load docker-image harbor.netnic.cn/ai-hub/huobao-drama:dev --name <集群名>` 或 `minikube image load harbor.netnic.cn/ai-hub/huobao-drama:dev` 导入，并确保镜像架构匹配节点。
 
 ## 4. 域名与正式配置
 
@@ -96,7 +94,7 @@ helm upgrade --install huobao-drama ./charts/huobao-drama \
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `image.repository` / `image.tag` | `huobao/huobao-drama` / Chart appVersion (`dev`) | 镜像仓库与版本 |
+| `image.repository` / `image.tag` | `harbor.netnic.cn/ai-hub/huobao-drama` / Chart appVersion (`dev`) | 镜像仓库与版本 |
 | `image.digest` | 空 | 镜像摘要，优先于 tag |
 | `imagePullSecrets` | `[]` | 同 namespace 的拉取凭据 |
 | `service.type` / `service.port` | `ClusterIP` / `5679` | 支持 NodePort、LoadBalancer；Pod 端口固定 5679 |

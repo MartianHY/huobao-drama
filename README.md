@@ -563,7 +563,7 @@ HUOBAO_VERSION=4.0.5 docker compose up -d --build
 
 ### ☸️ Kubernetes / Helm 部署 / Kubernetes Deployment
 
-提供 [`charts/huobao-drama`](charts/huobao-drama) 和根目录 `Makefile`：`make docker` 构建镜像，`make helm-lint` 校验，`make helm-package` 打包。单副本、Recreate 更新和 PVC 持久化适配当前 SQLite 架构。镜像推送、Ingress/TLS、更新与备份见 [Helm 部署说明](charts/huobao-drama/README.md)。<br>
+提供 [`charts/huobao-drama`](charts/huobao-drama) 和根目录 `Makefile`：`make docker` 构建镜像并推送到默认自建仓库 `harbor.netnic.cn/ai-hub/huobao-drama`，`make helm-lint` 校验，`make helm-package` 打包。首次构建前执行 `docker login harbor.netnic.cn`。单副本、Recreate 更新和 PVC 持久化适配当前 SQLite 架构。镜像推送、Ingress/TLS、更新与备份见 [Helm 部署说明](charts/huobao-drama/README.md)。<br>
 The repository includes a Helm chart and Makefile for image builds, chart validation and packaging. The chart uses one replica, Recreate updates and a persistent data volume. See the [deployment guide (Chinese)](charts/huobao-drama/README.md) for configuration, upgrades and backups.
 
 ## 🎨 技术栈 / Tech Stack
