@@ -20,7 +20,7 @@ export function safeTaskError(error: unknown): string {
 
 /** 下载到临时文件，校验容器头后原子改名；同任务重复恢复不会新增媒体文件。 */
 export async function downloadVideo(url: string, taskId: number, options: {
-  root?: string; attempts?: number; timeoutMs?: number; retryDelayMs?: number; maxBytes?: number
+  root?: string; attempts?: number; timeoutMs?: number; retryDelayMs?: number; maxBytes?: number; signal?: AbortSignal
 } = {}): Promise<string> {
   const parsed = new URL(url)
   if (!['http:', 'https:'].includes(parsed.protocol)) throw new VideoDownloadError('download_url', 'Invalid video URL protocol')
@@ -32,7 +32,8 @@ export async function downloadVideo(url: string, taskId: number, options: {
   const maxBytes = options.maxBytes ?? 512 * 1024 * 1024
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      const signal = AbortSignal.timeout(options.timeoutMs ?? 120_000)
+      const timeout = AbortSignal.timeout(options.timeoutMs ?? 120_000)
+      const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
       const resp = await fetch(url, { signal })
       if (!resp.ok) {
         await resp.body?.cancel()
@@ -60,6 +61,7 @@ export async function downloadVideo(url: string, taskId: number, options: {
       return `static/videos/${name}`
     } catch (error) {
       await fs.promises.rm(partial, { force: true })
+      if (options.signal?.aborted) throw error
       const retryable = error instanceof VideoDownloadError ? error.retryable
         : error instanceof TypeError || ['TimeoutError', 'AbortError'].includes((error as Error).name)
       if (!retryable || attempt === attempts - 1) throw error

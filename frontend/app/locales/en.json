@@ -812,6 +812,13 @@
       "noBoundRefs": "No bound assets (bind in the center \"References\" panel)"
     },
     "tasks": {
+      "queued": "Queued",
+      "cancelled": "Cancelled",
+      "queuedCount": "{n} queued",
+      "cancelledCount": "{n} cancelled",
+      "cancel": "Cancel task",
+      "retry": "Retry",
+      "cancelHint": "Cancel a local queued task before it is submitted upstream.",
       "title": "Generation Tasks",
       "meta": "Newest first · {n} tasks",
       "emptyTitle": "No generation tasks",

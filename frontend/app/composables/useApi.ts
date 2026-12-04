@@ -100,6 +100,8 @@ export const propAPI = {
 export const taskAPI = {
   generate: (d: any) => api.post('/tasks', d),
   recover: (id: number) => api.post(`/tasks/${id}/recover`),
+  cancel: (id: number) => api.post(`/tasks/${id}/cancel`),
+  retry: (id: number, forceNew = false) => api.post(`/tasks/${id}/retry`, { force_new: forceNew }),
   diagnostics: (id: number) => api.get(`/tasks/${id}/diagnostics`),
   get: (id: number) => api.get(`/tasks/${id}`),
   del: (id: number) => api.del(`/tasks/${id}`),

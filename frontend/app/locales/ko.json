@@ -812,6 +812,13 @@
       "noBoundRefs": "바인딩된 에셋 없음（중앙 \"참조 에셋\"에서 바인딩）"
     },
     "tasks": {
+      "queued": "대기 중",
+      "cancelled": "취소됨",
+      "queuedCount": "{n} 대기 중",
+      "cancelledCount": "{n} 취소됨",
+      "cancel": "작업 취소",
+      "retry": "재시도",
+      "cancelHint": "상위 서비스에 아직 전송되지 않은 로컬 대기 작업만 취소할 수 있습니다.",
       "title": "생성 작업 목록",
       "meta": "생성 시간 역순 · 작업 {n}개",
       "emptyTitle": "생성 작업이 없습니다",

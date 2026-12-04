@@ -1020,9 +1020,11 @@
             </div>
           </header>
           <div class="video-task-metrics task-drawer-metrics">
-            <span class="video-task-metric is-pending">{{ t('episode.vid.metricPending', { n: genTaskActiveCount }) }}</span>
+            <span class="video-task-metric">{{ t('episode.tasks.queuedCount', { n: genTaskQueuedCount }) }}</span>
+            <span class="video-task-metric is-pending">{{ t('episode.vid.metricPending', { n: genTaskActiveCount - genTaskQueuedCount }) }}</span>
             <span class="video-task-metric is-done">{{ t('episode.vid.metricDone', { n: genTaskDoneCount }) }}</span>
             <span class="video-task-metric is-failed">{{ t('episode.vid.metricFailed', { n: genTaskFailedCount }) }}</span>
+            <span class="video-task-metric">{{ t('episode.tasks.cancelledCount', { n: genTaskCancelledCount }) }}</span>
           </div>
           <div v-if="!genTaskRows.length" class="step-empty task-drawer-empty">
             <div class="empty-visual">
@@ -1075,11 +1077,12 @@
                 </div>
                 <div v-if="row.errorMsg" class="video-task-error" :title="row.errorMsg">
                   {{ mapError(row.errorMsg) }}
-                  <div v-if="row.kind === 'video'" class="flex gap-2">
-                    <button v-if="row.recoverable" class="btn btn-sm" @click.stop="recoverTask(row.id, row.storyboardId)">{{ t('episode.recovery.restore') }}</button>
-                    <button class="btn btn-sm" @click.stop="copyTaskDiagnostics(row.id)">{{ t('episode.recovery.diagnostics') }}</button>
-                  </div>
                   <div v-if="row.kind === 'video' && videoModerationHint(row.errorMsg)" class="video-task-error-hint">{{ videoModerationHint(row.errorMsg) }}</div>
+                </div>
+                <div v-if="row.kind !== 'merge'" class="gen-task-actions">
+                  <button v-if="row.cancellable" class="btn btn-sm" :disabled="taskActionBusy.includes(row.key)" :title="t('episode.tasks.cancelHint')" @click.stop="cancelTaskRow(row)">{{ t('episode.tasks.cancel') }}</button>
+                  <button v-if="row.status === 'failed' || row.status === 'cancelled'" class="btn btn-sm" :disabled="taskActionBusy.includes(row.key)" @click.stop="retryTaskRow(row)">{{ row.recoverable ? t('episode.recovery.restore') : t('episode.tasks.retry') }}</button>
+                  <button v-if="row.errorMsg" class="btn btn-sm" @click.stop="copyTaskDiagnostics(row.id)">{{ t('episode.recovery.diagnostics') }}</button>
                 </div>
               </div>
               <span :class="['video-task-status', 'is-' + genTaskStateClass(row.status)]">
@@ -1624,6 +1627,7 @@ const failedVideoMessages = ref({})
 const genTasks = ref([])
 const genMerges = ref([])
 const taskDrawer = ref(false)
+const taskActionBusy = ref([])
 let genTasksTimer = null
 
 function openTaskDrawer() {
@@ -1632,6 +1636,26 @@ function openTaskDrawer() {
 }
 function closeTaskDrawer() {
   taskDrawer.value = false
+}
+async function cancelTaskRow(row) {
+  if (taskActionBusy.value.includes(row.key)) return
+  taskActionBusy.value.push(row.key)
+  try {
+    await taskAPI.cancel(row.id)
+    await refresh()
+  } catch (error) { toastError(error) }
+  finally { taskActionBusy.value = taskActionBusy.value.filter(key => key !== row.key) }
+}
+async function retryTaskRow(row) {
+  if (taskActionBusy.value.includes(row.key)) return
+  const forceNew = row.kind === 'video' && !row.recoverable && row.stage !== 'queued'
+  if (forceNew && !window.confirm(t('episode.recovery.confirmNew'))) return
+  taskActionBusy.value.push(row.key)
+  try {
+    await taskAPI.retry(row.id, forceNew)
+    await refresh()
+  } catch (error) { toastError(error) }
+  finally { taskActionBusy.value = taskActionBusy.value.filter(key => key !== row.key) }
 }
 const imageViewer = ref({ open: false, src: '', title: '' })
 const activeMerge = ref(null) // 成片大预览弹窗中正在播放的拼接记录
@@ -2040,7 +2064,7 @@ function videoTaskStatusLabel(sb) {
   if (state === 'done') return t('episode.status.done')
   if (state === 'pending') {
     const stage = latestVideoTask(sb.id)?.stage
-    return stage === 'downloading' ? t('episode.recovery.downloading')
+    return stage === 'queued' ? t('episode.tasks.queued') : stage === 'downloading' ? t('episode.recovery.downloading')
       : stage === 'transferring' ? t('episode.recovery.transferring') : t('episode.status.generating')
   }
   if (state === 'failed' && latestVideoTask(sb?.id)?.result_url) return t('episode.recovery.localDownloadFailed')
@@ -2324,6 +2348,8 @@ const genTaskActiveCount = computed(() =>
   genTasks.value.filter(t => t.status === 'processing').length +
   genMerges.value.filter(m => m.status === 'processing' || m.status === 'pending').length
 )
+const genTaskQueuedCount = computed(() => genTasks.value.filter(t => t.status === 'processing' && t.stage === 'queued').length)
+const genTaskCancelledCount = computed(() => genTasks.value.filter(t => t.status === 'cancelled').length)
 const genTaskDoneCount = computed(() =>
   genTasks.value.filter(t => t.status === 'completed').length +
   genMerges.value.filter(m => m.status === 'completed').length
@@ -2362,7 +2388,9 @@ const genTaskRows = computed(() => {
     targetLabel: genTaskTargetLabel(t),
     provider: t.provider || '',
     model: t.model || '',
-    status: t.status || 'processing',
+    status: t.status === 'processing' && t.stage === 'queued' ? 'queued' : t.status || 'processing',
+    stage: t.stage,
+    cancellable: t.status === 'processing' && t.stage === 'queued' && !t.task_id && !t.result_url,
     errorMsg: t.error_msg || '',
     storyboardId: t.storyboard_id,
     recoverable: t.type === 'video' && t.error_code !== 'generation_failed' && !!(t.task_id || t.result_url),
@@ -2393,6 +2421,8 @@ function genTaskKindLabel(kind) {
 }
 
 function genTaskStatusLabel(status) {
+  if (status === 'queued') return t('episode.tasks.queued')
+  if (status === 'cancelled') return t('episode.tasks.cancelled')
   if (status === 'completed') return t('episode.status.done')
   if (status === 'failed') return t('episode.status.failed')
   return t('episode.status.generating')
@@ -2400,6 +2430,7 @@ function genTaskStatusLabel(status) {
 
 // 映射到现有 video-task-status 的样式类:is-done / is-pending / is-failed
 function genTaskStateClass(status) {
+  if (status === 'cancelled') return 'cancelled'
   if (status === 'completed') return 'done'
   if (status === 'failed') return 'failed'
   return 'pending'
@@ -3457,6 +3488,10 @@ async function pollVideoGeneration(generationId, storyboardId) {
         toastError(errMsg, { fallback: 'episode.vid.genFailed' })
         return
       }
+      if (res?.status === 'cancelled') {
+        pendingVideoIds.value = pendingVideoIds.value.filter(item => item !== storyboardId)
+        return
+      }
     } catch {}
   }
   // 页面等待结束不代表上游失败；后续由任务列表轮询继续跟踪。
@@ -3515,6 +3550,9 @@ onMounted(() => setTimeout(() => autoTour('episode', EPISODE_TOUR, t), 900))
 </script>
 
 <style scoped>
+.gen-task-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.video-task-status.is-cancelled { color: var(--text-2); background: var(--overlay-track); }
+
 .voice-reference-hint {
   margin: 8px 0 0;
   font-size: 11px;

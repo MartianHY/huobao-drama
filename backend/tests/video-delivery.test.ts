@@ -65,3 +65,19 @@ test('diagnostics remove signed URLs and credentials', () => {
   assert.doesNotMatch(error, /signature=hidden|Bearer secret|api_key=secret|sk-hidden/)
   assert.match(error, /fetch failed/)
 })
+
+test('user cancellation aborts a streaming download, removes partial data and never retries', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'video-cancel-'))
+  const controller = new AbortController()
+  let requests = 0
+  const server = await serve((_req, res) => {
+    requests++
+    res.writeHead(200); res.write(video)
+    setTimeout(() => controller.abort(), 10)
+  })
+  try {
+    await assert.rejects(downloadVideo(server.url, 5, { root, signal: controller.signal, retryDelayMs: 1 }))
+    assert.equal(requests, 1)
+    assert.deepEqual(await fs.readdir(path.join(root, 'videos')), [])
+  } finally { await server.close(); await fs.rm(root, { recursive: true, force: true }) }
+})

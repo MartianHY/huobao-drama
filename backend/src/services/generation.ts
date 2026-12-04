@@ -1,10 +1,12 @@
 /**
  * 统一生成任务服务 — 图片/视频生成共用 sys_task 表与同一条生命周期：
- * 创建(processing) → 适配器构建请求 → 同步完成或异步轮询 → 下载落盘 → 回写业务表
+ * 创建(processing/queued) → 本地并发队列 → 提交 → 同步完成或异步轮询 → 下载落盘 → 回写业务表
  */
 import { db, getInsertId, schema } from '../db/index.js'
-import { and, desc, eq, gt, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, type SQL } from 'drizzle-orm'
 import fs from 'node:fs'
+import timers from 'node:timers/promises'
+import { generationPolicy } from './generation-policy.js'
 import { getAbsolutePath } from '../utils/storage.js'
 import { downloadVideo, safeTaskError } from './video-download.js'
 import { prepareReferenceAudio, resolveReferenceAudioUrls } from './reference-audio.js'
@@ -20,18 +22,46 @@ type TaskType = 'image' | 'video'
 
 const activeTasks = new Set<number>()
 const videoSubmissions = new Set<number>()
-function runBackground(id: number, job: () => Promise<void>) {
+const taskControllers = new Map<number, AbortController>()
+const waitingJobs = new Map<number, { type: TaskType; job: () => Promise<void> }>()
+const runningCounts = { image: 0, video: 0 }
+function runBackground(id: number, type: TaskType, job: () => Promise<void>) {
   if (activeTasks.has(id)) return
   activeTasks.add(id)
-  void job().catch(error => failTask(id, safeTaskError(error))).finally(() => activeTasks.delete(id))
+  waitingJobs.set(id, { type, job })
+  drainQueue()
+}
+
+function drainQueue() {
+  for (const [id, { type, job }] of waitingJobs) {
+    if (runningCounts[type] >= generationPolicy.concurrency[type]) continue
+    waitingJobs.delete(id)
+    taskControllers.set(id, new AbortController())
+    runningCounts[type]++
+    void job().catch(error => failTask(id, safeTaskError(error))).finally(() => {
+      taskControllers.delete(id)
+      activeTasks.delete(id)
+      runningCounts[type]--
+      drainQueue()
+    })
+  }
+}
+
+function taskSignal(id: number, timeoutMs: number) {
+  const signal = taskControllers.get(id)?.signal
+  return signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs)
+}
+
+function isProcessing(id: number) {
+  return db.select({ status: schema.sysTask.status }).from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()?.status === 'processing'
 }
 
 const taskLabel = (type: TaskType) => (type === 'image' ? 'ImageTask' : 'VideoTask')
 
-// 轮询节奏：图片 5s×120（上限 10 分钟）；视频 10s×300
-const POLL_PROFILES: Record<TaskType, { attempts: number; intervalMs: number; maxDurationMs: number | null }> = {
-  image: { attempts: 120, intervalMs: 5000, maxDurationMs: 600_000 },
-  video: { attempts: 300, intervalMs: 10_000, maxDurationMs: null },
+// 排队时间不计入轮询超时；已提交的视频默认一直查询原任务，直至终态。
+const POLL_PROFILES = {
+  image: { intervalMs: 5000, maxDurationMs: 600_000 },
+  video: { intervalMs: 10_000, maxDurationMs: generationPolicy.videoPollTimeoutMs },
 }
 
 interface GenerateImageParams {
@@ -117,6 +147,9 @@ export async function generateVideo(params: GenerateVideoParams): Promise<number
   if (storyboardId) videoSubmissions.add(storyboardId)
   try {
     if (storyboardId) {
+      const running = db.select().from(schema.sysTask).where(and(eq(schema.sysTask.type, 'video'),
+        eq(schema.sysTask.storyboardId, storyboardId), eq(schema.sysTask.status, 'processing'))).get()
+      if (running) throw new Error('该分镜已有运行中的任务，请等待结果')
       const [latest] = await db.select().from(schema.sysTask).where(and(eq(schema.sysTask.type, 'video'), eq(schema.sysTask.storyboardId, storyboardId)))
         .orderBy(desc(schema.sysTask.id)).limit(1)
       if (latest?.status === 'processing') throw new Error('该分镜已有运行中的任务，请等待结果')
@@ -195,7 +228,7 @@ async function createTask(
     provider: config.provider,
     configId: config.id,
     configBaseUrl: config.baseUrl,
-    stage: 'submitting',
+    stage: 'queued',
     params: JSON.stringify(params),
     status: 'processing',
     createdAt: ts,
@@ -203,7 +236,7 @@ async function createTask(
   })
 
   const id = getInsertId(res)
-  runBackground(id, () => processTask(id, config))
+  runBackground(id, type, () => processTask(id, config))
   return id
 }
 
@@ -219,7 +252,8 @@ function parseTaskParams(raw: string | null | undefined): Record<string, any> {
 async function processTask(id: number, config: AIConfig) {
   try {
     const [record] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
-    if (!record) return
+    if (!record || !isProcessing(id)) return
+    await db.update(schema.sysTask).set({ stage: 'submitting', updatedAt: now() }).where(and(eq(schema.sysTask.id, id), eq(schema.sysTask.status, 'processing')))
     const type = record.type as TaskType
     const label = taskLabel(type)
     const params = parseTaskParams(record.params)
@@ -292,11 +326,12 @@ async function processTask(id: number, config: AIConfig) {
       body: isMultipart ? `[multipart/form-data: ${[...(body as FormData).keys()].join(', ')}]` : body,
     })
 
+    if (!isProcessing(id)) return
     const resp = await fetch(url, {
       method,
       headers,
       body: isMultipart ? (body as FormData) : JSON.stringify(body),
-      signal: AbortSignal.timeout(600_000),
+      signal: taskSignal(id, generationPolicy.requestTimeoutMs),
     })
 
     // Firemux 在响应头提供内部任务编号；即使 JSON 响应体中断也能查询原任务。
@@ -308,6 +343,7 @@ async function processTask(id: number, config: AIConfig) {
 
     if (!resp.ok) throw new Error(`API error ${resp.status}: ${await resp.text()}`)
     const result = await resp.json() as any
+    if (!isProcessing(id)) return
     logTaskPayload(label, 'response payload', { id, provider: config.provider, result })
 
     if (type === 'image') {
@@ -360,18 +396,21 @@ async function processTask(id: number, config: AIConfig) {
 }
 
 async function markPolling(id: number, taskId: string | undefined) {
+  // 取消与收到响应同时发生时仍保留上游编号，但不复活已取消任务。
+  if (taskId) db.update(schema.sysTask).set({ taskId }).where(eq(schema.sysTask.id, id)).run()
   await db.update(schema.sysTask)
     .set({ taskId, stage: 'polling', status: 'processing', updatedAt: now() })
-    .where(eq(schema.sysTask.id, id))
+    .where(and(eq(schema.sysTask.id, id), eq(schema.sysTask.status, 'processing')))
   logTaskProgress('SysTask', 'poll-start', { id, taskId })
 }
 
 async function failTask(id: number, message: string, code?: string) {
+  if (!isProcessing(id)) return
   message = safeTaskError(message)
   logTaskError('SysTask', 'failed', { id, error: message })
   await db.update(schema.sysTask)
     .set({ status: 'failed', errorMsg: safeTaskError(message), ...(code ? { errorCode: code } : {}), updatedAt: now() })
-    .where(eq(schema.sysTask.id, id))
+    .where(and(eq(schema.sysTask.id, id), eq(schema.sysTask.status, 'processing')))
 }
 
 type SysTaskRecord = typeof schema.sysTask.$inferSelect
@@ -383,12 +422,14 @@ async function pollTask(record: SysTaskRecord, config: AIConfig, taskId: string)
   const adapter = type === 'image' ? getImageAdapter(config.provider) : getVideoAdapter(config.provider)
   const startedAt = Date.now()
 
-  for (let i = 0; i < profile.attempts; i++) {
+  for (let i = 0; ; i++) {
+    if (!isProcessing(record.id)) return
     if (profile.maxDurationMs && Date.now() - startedAt >= profile.maxDurationMs) {
-      await failTask(record.id, 'Timeout: Polling exceeded 10 minutes')
+      await failTask(record.id, `Timeout: Polling exceeded ${profile.maxDurationMs}ms`, 'poll_timeout')
       return
     }
-    await new Promise(r => setTimeout(r, profile.intervalMs))
+    await timers.setTimeout(profile.intervalMs, undefined, { signal: taskControllers.get(record.id)?.signal })
+    if (!isProcessing(record.id)) return
     try {
       const { url, method, headers } = adapter.buildPollRequest(config, taskId)
       logTaskProgress(label, 'poll-request', {
@@ -401,14 +442,15 @@ async function pollTask(record: SysTaskRecord, config: AIConfig, taskId: string)
       })
       const remainingMs = profile.maxDurationMs
         ? Math.max(1_000, profile.maxDurationMs - (Date.now() - startedAt))
-        : 600_000
+        : generationPolicy.requestTimeoutMs
       const resp = await fetch(url, {
         method,
         headers,
-        signal: AbortSignal.timeout(remainingMs),
+        signal: taskSignal(record.id, Math.min(remainingMs, generationPolicy.requestTimeoutMs)),
       })
       if (!resp.ok) continue
       const result = await resp.json() as any
+      if (!isProcessing(record.id)) return
 
       // 图片/视频 PollResponse 结构不同，这里统一按 any 取值后按 type 分支
       const pollResp: any = adapter.parsePollResponse(result)
@@ -446,8 +488,8 @@ async function pollTask(record: SysTaskRecord, config: AIConfig, taskId: string)
         return
       }
     } catch (err: any) {
-      const exhausted = i === profile.attempts - 1
-        || (profile.maxDurationMs != null && Date.now() - startedAt >= profile.maxDurationMs)
+      if (!isProcessing(record.id)) return
+      const exhausted = profile.maxDurationMs > 0 && Date.now() - startedAt >= profile.maxDurationMs
       if (exhausted) {
         await failTask(record.id, `Timeout: ${err.message}`)
         return
@@ -455,13 +497,14 @@ async function pollTask(record: SysTaskRecord, config: AIConfig, taskId: string)
       logTaskWarn(label, 'poll-retry', { id: record.id, taskId, attempt: i + 1, error: err.message })
     }
   }
-  await failTask(record.id, 'Timeout: polling attempts exhausted')
 }
 
 async function handleImageComplete(record: SysTaskRecord, imageUrl: string) {
+  if (!isProcessing(record.id)) return
   const localPath = await downloadFile(imageUrl, 'images')
   // 列表页缩略图（前端按命名约定推导地址，失败不影响主流程）
   await generateImageThumb(localPath)
+  if (!isProcessing(record.id)) return
 
   await db.update(schema.sysTask)
     .set({ resultUrl: imageUrl, localPath, status: 'completed', completedAt: now(), updatedAt: now() })
@@ -473,8 +516,10 @@ async function handleImageComplete(record: SysTaskRecord, imageUrl: string) {
 }
 
 async function handleImageCompleteBase64(record: SysTaskRecord, base64Data: string, mimeType: string) {
+  if (!isProcessing(record.id)) return
   const localPath = await saveBase64Image(base64Data, mimeType, 'images')
   await generateImageThumb(localPath)
+  if (!isProcessing(record.id)) return
 
   await db.update(schema.sysTask)
     .set({ localPath, status: 'completed', completedAt: now(), updatedAt: now() })
@@ -542,6 +587,7 @@ async function hasNewerImageTask(record: SysTaskRecord, condition: SQL<unknown>,
 }
 
 async function handleVideoComplete(record: SysTaskRecord, videoUrl: string, duration: number | null | undefined) {
+  if (!isProcessing(record.id)) return
   // 先落库地址与实际时长；后续下载失败仍可恢复，且不重新提交生成。
   const params = { ...parseTaskParams(record.params), resultDuration: duration }
   await db.update(schema.sysTask).set({ resultUrl: videoUrl, params: JSON.stringify(params),
@@ -549,9 +595,11 @@ async function handleVideoComplete(record: SysTaskRecord, videoUrl: string, dura
     .where(eq(schema.sysTask.id, record.id))
   try {
     const localPath = record.localPath && fs.existsSync(getAbsolutePath(record.localPath))
-      ? record.localPath : await downloadVideo(videoUrl, record.id)
+      ? record.localPath : await downloadVideo(videoUrl, record.id, { signal: taskControllers.get(record.id)?.signal })
+    if (!isProcessing(record.id)) return
     await db.update(schema.sysTask).set({ localPath, stage: 'saving', updatedAt: now() }).where(eq(schema.sysTask.id, record.id))
     await extractVideoPoster(localPath)
+    if (!isProcessing(record.id)) return
     // 完成状态与业务回写原子提交；恢复旧任务不能覆盖用户后来生成的视频。
     db.transaction(tx => {
       const newer = record.storyboardId ? tx.select({ id: schema.sysTask.id }).from(schema.sysTask)
@@ -571,10 +619,10 @@ async function recoveryConfig(record: SysTaskRecord): Promise<AIConfig> {
   if (record.configId) {
     const config = await getConfigById(record.configId)
     if (config && config.provider === record.provider && config.baseUrl === record.configBaseUrl) return config
-    throw new Error('原视频服务配置已删除、停用或地址变更，请恢复原配置')
+    throw new Error(`原${record.type === 'video' ? '视频' : '图片'}服务配置已删除、停用或地址变更，请恢复原配置`)
   }
   // 旧任务只在同厂商唯一配置时恢复，绝不任意换服务商查询。
-  const rows = (await db.select().from(schema.aiServiceConfigs)).filter(c => c.isActive && c.serviceType === 'video' && c.provider === record.provider)
+  const rows = (await db.select().from(schema.aiServiceConfigs)).filter(c => c.isActive && c.serviceType === record.type && c.provider === record.provider)
   if (rows.length === 1) {
     const config = await getConfigById(rows[0].id)
     if (config) return config
@@ -588,39 +636,99 @@ export async function recoverVideoTask(id: number): Promise<void> {
   if (activeTasks.has(id) || record.status === 'completed') return
   if (!record.resultUrl && !record.taskId) throw new Error('未保存上游任务编号，请先核对上游记录，勿重复生成')
   if (record.errorCode === 'generation_failed') throw new Error('上游已确认生成失败，无法恢复原任务')
-  // 在任何异步配置读取前获取锁，重复点击不会启动多个下载。
+  // 配置读取期间也锁定原任务；恢复和新任务共用本地并发队列。
   activeTasks.add(id)
   try {
+    if (record.storyboardId) {
+      const other = db.select().from(schema.sysTask).where(and(eq(schema.sysTask.storyboardId, record.storyboardId),
+        eq(schema.sysTask.type, 'video'), eq(schema.sysTask.status, 'processing'))).all().some(t => t.id !== id)
+      if (other) throw new Error('该分镜已有运行中的任务，请等待结果')
+    }
     const config = record.taskId && !record.resultUrl ? await recoveryConfig(record) : null
     await db.update(schema.sysTask).set({ status: 'processing', errorMsg: null, errorCode: null,
-      stage: record.resultUrl ? 'downloading' : record.stage === 'transferring' || record.errorCode === 'delivery_failed' ? 'transferring' : 'polling', updatedAt: now() }).where(eq(schema.sysTask.id, id))
-    void (async () => {
+      stage: 'queued', updatedAt: now() }).where(eq(schema.sysTask.id, id))
+    activeTasks.delete(id)
+    runBackground(id, 'video', async () => {
+      if (!isProcessing(id)) return
       if (record.resultUrl) {
         await handleVideoComplete(record, record.resultUrl, parseTaskParams(record.params).resultDuration)
         const [fresh] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
         if (fresh?.status !== 'failed' || !record.taskId) return
         // 签名链接可能过期：重新查询原任务拿新地址。
+        await db.update(schema.sysTask).set({ status: 'processing' }).where(eq(schema.sysTask.id, id))
       }
       const originalConfig = config ?? await recoveryConfig(record)
+      if (!isProcessing(id)) return
       // Firemux 的交付恢复是独立接口；只在其明确返回交付失败时调用。
       if (record.provider === 'minimax' && (record.errorCode === 'delivery_failed' || record.stage === 'transferring') && !record.resultUrl) {
         const req = getVideoAdapter('minimax').buildPollRequest(originalConfig, record.taskId!)
-        const resp = await fetch(`${req.url}/recover`, { method: 'POST', headers: req.headers, signal: AbortSignal.timeout(30_000) })
+        const resp = await fetch(`${req.url}/recover`, { method: 'POST', headers: req.headers, signal: taskSignal(id, 30_000) })
         if (!resp.ok) throw new Error(`Video delivery recovery HTTP ${resp.status}`)
       }
       await markPolling(id, record.taskId!)
       await pollTask(record, originalConfig, record.taskId!)
-    })().catch(error => failTask(id, safeTaskError(error), 'recovery_failed')).finally(() => activeTasks.delete(id))
+    })
   } catch (error) {
     activeTasks.delete(id)
     throw error
   }
 }
 
+/** 仅取消尚未提交上游的本地排队任务；恢复原任务的等待也不能取消。 */
+export async function cancelGenerationTask(id: number): Promise<void> {
+  const record = db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()
+  if (!record) throw new Error('任务不存在')
+  if (record.status === 'cancelled') return
+  if (record.status !== 'processing' || record.stage !== 'queued' || record.taskId || record.resultUrl) {
+    throw new Error('只有尚未提交上游的本地排队任务可以取消')
+  }
+  db.update(schema.sysTask).set({ status: 'cancelled', errorMsg: null, updatedAt: now() })
+    .where(and(eq(schema.sysTask.id, id), eq(schema.sysTask.status, 'processing'))).run()
+  if (waitingJobs.delete(id)) activeTasks.delete(id)
+  taskControllers.get(id)?.abort()
+  drainQueue()
+}
+
+const retryingTasks = new Set<number>()
+export async function retryGenerationTask(id: number, forceNew = false): Promise<number> {
+  if (retryingTasks.has(id)) throw new Error('任务正在重试，请勿重复点击')
+  retryingTasks.add(id)
+  try {
+    const record = db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()
+    if (!record || !['image', 'video'].includes(record.type)) throw new Error('生成任务不存在')
+    if (!['failed', 'cancelled'].includes(record.status || '')) throw new Error('只有失败或已取消的任务可以重试')
+    if (activeTasks.has(id)) throw new Error('任务正在停止，请稍后重试')
+    if (record.type === 'video' && record.errorCode !== 'generation_failed' && (record.taskId || record.resultUrl)) {
+      await recoverVideoTask(id)
+      return id
+    }
+    if (record.type === 'video' && record.stage !== 'queued' && !forceNew) {
+      throw new Error('原任务可能已在上游执行，重新提交可能再次计费，请确认后重试')
+    }
+    const config = await recoveryConfig(record)
+    if (record.type === 'video' && record.storyboardId) {
+      const running = db.select().from(schema.sysTask).where(and(eq(schema.sysTask.type, 'video'),
+        eq(schema.sysTask.storyboardId, record.storyboardId), eq(schema.sysTask.status, 'processing'))).get()
+      if (running) throw new Error('该分镜已有运行中的任务，请等待结果')
+    }
+    return await createTask(record.type as TaskType, config, {
+      storyboardId: record.storyboardId ?? undefined, dramaId: record.dramaId ?? undefined,
+      sceneId: record.sceneId ?? undefined, characterId: record.characterId ?? undefined, propId: record.propId ?? undefined,
+      prompt: record.prompt || '', model: record.model,
+    }, parseTaskParams(record.params))
+  } finally { retryingTasks.delete(id) }
+}
+
 export async function resumeInterruptedTasks() {
-  const tasks = await db.select().from(schema.sysTask).where(eq(schema.sysTask.status, 'processing')).orderBy(desc(schema.sysTask.id))
+  const tasks = await db.select().from(schema.sysTask).where(eq(schema.sysTask.status, 'processing')).orderBy(asc(schema.sysTask.id))
   for (const task of tasks) {
-    if (task.type === 'video' && (task.taskId || task.resultUrl)) {
+    if (activeTasks.has(task.id)) continue
+    if (task.stage === 'queued' && !task.taskId && !task.resultUrl) {
+      try {
+        const config = await recoveryConfig(task)
+        runBackground(task.id, task.type as TaskType, () => processTask(task.id, config))
+      } catch (error) { await failTask(task.id, safeTaskError(error), 'configuration_unavailable') }
+    } else if (task.type === 'video' && (task.taskId || task.resultUrl)) {
       try { await recoverVideoTask(task.id) } catch (error) { await failTask(task.id, safeTaskError(error), 'recovery_failed') }
     } else {
       await failTask(task.id, task.type === 'video' ? '服务中断，提交结果待确认，请先核对上游记录' : '服务重启，生成任务中断，请重试',

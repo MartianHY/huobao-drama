@@ -812,6 +812,13 @@
       "noBoundRefs": "绑定された素材なし（中央の「参照素材」で绑定）"
     },
     "tasks": {
+      "queued": "待機中",
+      "cancelled": "キャンセル済み",
+      "queuedCount": "{n} 待機中",
+      "cancelledCount": "{n} キャンセル済み",
+      "cancel": "キャンセル",
+      "retry": "再試行",
+      "cancelHint": "上流に未送信のローカル待機タスクのみキャンセルできます。",
       "title": "生成タスク一覧",
       "meta": "作成日時の降順 · {n} 件のタスク",
       "emptyTitle": "生成タスクがありません",

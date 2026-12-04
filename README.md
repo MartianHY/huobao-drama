@@ -162,6 +162,9 @@ No config files — everything is set via environment variables (all have defaul
 | `FRONTEND_DIST` | `frontend/dist` |前端静态产物目录<br>Frontend static build directory|
 | `FFMPEG_BIN` / `FFPROBE_BIN` |npm 内置二进制<br>bundled npm binaries|自定义 ffmpeg/ffprobe 可执行文件路径<br>Custom ffmpeg/ffprobe executable paths|
 | `PUBLIC_BASE_URL` | — |Seedance 引用本地参考资源时所需的公网地址（服务器部署用）<br>Public URL Seedance needs to reference local assets (server deployments)|
+| `HUOBAO_IMAGE_CONCURRENCY` / `HUOBAO_VIDEO_CONCURRENCY` | `4` / `2` | 本地图片/视频并发数，超出按提交顺序排队（包含生成、轮询和下载） |
+| `HUOBAO_GENERATION_REQUEST_TIMEOUT_MS` | `600000` | 单次提交/查询请求超时（毫秒） |
+| `HUOBAO_VIDEO_POLL_TIMEOUT_MS` | `0` | 视频总轮询时限（毫秒），`0` 持续查询直至上游终态；不含本地排队时间 |
 
 > **说明**：AI 服务的 API Key、Base URL 和模型参数全部在 Web 界面的「设置」页配置并入库，不在配置文件/环境变量中维护。<br>
 > **Note**: AI service API keys, base URLs, and model parameters are all configured in the web UI "Settings" page and stored in the database — never in config files or environment variables.

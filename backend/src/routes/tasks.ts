@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { and, desc, eq } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
 import { success, created, badRequest } from '../utils/response.js'
-import { generateImage, generateVideo, recoverVideoTask } from '../services/generation.js'
+import { generateImage, generateVideo, recoverVideoTask, cancelGenerationTask, retryGenerationTask } from '../services/generation.js'
 import { safeTaskError } from '../services/video-download.js'
 import { getActiveConfig, getConfigById } from '../services/ai.js'
 import { getDramaStylePrompt } from '../services/style-preset.js'
@@ -10,6 +10,22 @@ import { resolveStoryboardVoiceReferences } from '../services/character-voice-re
 import { logTaskError, logTaskPayload, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 const app = new Hono()
+
+app.post('/:id/cancel', async c => {
+  try {
+    await cancelGenerationTask(Number(c.req.param('id')))
+    return success(c, { id: Number(c.req.param('id')) })
+  } catch (error) { return badRequest(c, safeTaskError(error)) }
+})
+
+app.post('/:id/retry', async c => {
+  try {
+    const body = await c.req.json()
+    const id = await retryGenerationTask(Number(c.req.param('id')), body.force_new === true)
+    const task = db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()
+    return success(c, task)
+  } catch (error) { return badRequest(c, safeTaskError(error)) }
+})
 
 app.post('/:id/recover', async c => {
   try {
