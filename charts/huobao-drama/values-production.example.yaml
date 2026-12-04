@@ -4,8 +4,8 @@ image:
   tag: "1.0.0"
 
 # 私有仓库使用同 namespace 中预先创建的拉取凭据。
-# imagePullSecrets:
-#   - name: registry-credentials
+imagePullSecrets:
+  - name: harbor-secret
 
 persistence:
   size: 100Gi

@@ -33,7 +33,7 @@ make docker-push VERSION=1.0.0
 # 此目标会直接推送镜像到仓库，不加载到本地 Docker。
 make docker-multiarch VERSION=1.0.0
 
-# 国内服务器可同时替换 Debian 和 npm 下载源，保留构建缓存。
+# 主源默认使用清华镜像，安全更新保留官方源；也可覆盖主源及 npm 下载源。
 make docker APT_MIRROR=http://mirrors.aliyun.com \
   NPM_REGISTRY=https://registry.npmmirror.com
 ```
@@ -42,7 +42,15 @@ make docker APT_MIRROR=http://mirrors.aliyun.com \
 
 ### 构建下载缓慢
 
-如果 apt 安装 FFmpeg 或 `npm ci` 耗时十几分钟，可中断当前构建，使用上面的 `APT_MIRROR` 和 `NPM_REGISTRY` 参数重试；镜像源需从构建机器网络可访问。`APT_MIRROR` 为站点根地址，不带 `/debian`，需要同时提供 `/debian` 和 `/debian-security`。若 HTTPS apt 源遇到缺少 CA 证书，可先使用 HTTP 源；apt 仍校验仓库签名。
+如果 apt 安装 FFmpeg 耗时十几分钟，可中断当前构建，仅调整 `APT_MIRROR` 重试，保留已命中的 npm 缓存层。默认主源为 `http://mirrors.tuna.tsinghua.edu.cn`；`APT_MIRROR` 填镜像站根地址，不带 `/debian`，安全更新地址保留官方源。若 `npm ci` 下载缓慢，再单独调整 `NPM_REGISTRY`。镜像源需从构建机器网络可访问；若 HTTPS apt 源遇到缺少 CA 证书，可先使用 HTTP 源，apt 仍校验仓库签名。
+
+```bash
+make docker VERSION=1.0.0 PLATFORM=linux/amd64 \
+  APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn \
+  DOCKER_BUILD_ARGS=--progress=plain
+```
+
+版本号在依赖安装和文件复制之后注入；单独修改 `VERSION` 不会使 FFmpeg 安装层失效。
 
 构建需要启用 BuildKit（现代 Docker 默认支持；旧环境可设置 `DOCKER_BUILDKIT=1`）。Dockerfile 使用 [BuildKit 缓存挂载](https://docs.docker.com/build/cache/optimize/)复用 npm tarball、apt 索引和软件包；即使失败后重试也可利用已下载文件，同一个 builder 中生效。通常不要添加 `--no-cache`，它会强制镜像层重建，虽然下载缓存仍可使用；`docker builder prune` 可能清除下载缓存。首次更改构建参数/依赖安装逻辑会使相关镜像层重新构建。
 
@@ -57,6 +65,8 @@ npm 单次请求超时默认 60 秒，重试 2 次，可通过 `NPM_FETCH_TIMEOU
 ```bash
 # 确认存储类与集群连接。
 kubectl get storageclass
+# 确认拉取凭据已创建在部署 namespace。
+kubectl -n huobao-drama get secret harbor-secret
 
 helm upgrade --install huobao-drama ./charts/huobao-drama \
   --namespace huobao-drama --create-namespace \
@@ -70,7 +80,7 @@ kubectl -n huobao-drama port-forward svc/huobao-drama 5679:5679
 
 访问 `http://localhost:5679`，在「设置」中配置文本、图片、视频服务的 API Key 和模型。健康检查：另开终端执行 `curl --fail http://localhost:5679/api/v1/health`。前端、`/api/v1` 与 `/static` 同源，部署在域名根路径。
 
-私有镜像仓库需要先在 `huobao-drama` namespace 创建镜像拉取 Secret（使用组织已有的凭据管理流程），在 values 中设置 `imagePullSecrets: [{name: registry-credentials}]`。拉取 Secret、TLS Secret、已有 PVC 均需与 release 在同一 namespace。
+Chart 默认引用镜像拉取 Secret `harbor-secret`。部署前需通过组织已有的凭据管理流程在 `huobao-drama` namespace 创建它；Chart 不创建或保存仓库凭据。可通过 `imagePullSecrets` 改为其他名称，公开仓库可设为 `[]`。拉取 Secret、TLS Secret、已有 PVC 均需与 release 在同一 namespace。升级时如果使用 `--reuse-values`，需显式指定 `--set 'imagePullSecrets[0].name=harbor-secret'`，以覆盖旧 release 的空列表或旧名称。
 
 本地 kind/minikube 不会自动使用宿主机 Docker 镜像：可通过 `kind load docker-image harbor.netnic.cn/ai-hub/huobao-drama:dev --name <集群名>` 或 `minikube image load harbor.netnic.cn/ai-hub/huobao-drama:dev` 导入，并确保镜像架构匹配节点。
 
@@ -96,7 +106,7 @@ helm upgrade --install huobao-drama ./charts/huobao-drama \
 | --- | --- | --- |
 | `image.repository` / `image.tag` | `harbor.netnic.cn/ai-hub/huobao-drama` / Chart appVersion (`dev`) | 镜像仓库与版本 |
 | `image.digest` | 空 | 镜像摘要，优先于 tag |
-| `imagePullSecrets` | `[]` | 同 namespace 的拉取凭据 |
+| `imagePullSecrets` | `[{name: harbor-secret}]` | 同 namespace 中预先创建的拉取凭据 |
 | `service.type` / `service.port` | `ClusterIP` / `5679` | 支持 NodePort、LoadBalancer；Pod 端口固定 5679 |
 | `ingress.enabled` / `ingress.className` | `false` / 空 | 域名入口及 Controller |
 | `ingress.hosts` / `ingress.tls` | 示例域名 / `[]` | 路由与证书配置 |

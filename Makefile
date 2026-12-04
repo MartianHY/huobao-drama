@@ -9,7 +9,7 @@ IMAGE := $(IMAGE_REPOSITORY):$(IMAGE_TAG)
 DOCKERFILE ?= Dockerfile
 PLATFORM ?=
 PLATFORMS ?= linux/amd64,linux/arm64
-APT_MIRROR ?= http://deb.debian.org
+APT_MIRROR ?= http://mirrors.tuna.tsinghua.edu.cn
 NPM_REGISTRY ?= https://registry.npmjs.org
 NPM_FETCH_TIMEOUT ?= 60000
 DOCKER_BUILD_ARGS ?=
@@ -25,7 +25,7 @@ CHART_OUTPUT ?= dist/charts
 help: ## 显示命令及常用参数
 	@awk 'BEGIN {FS = ":.*## "; print "用法: make <target> [VARIABLE=value]"} /^[a-zA-Z-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@echo '镜像: IMAGE_REPOSITORY=harbor.netnic.cn/ai-hub/huobao-drama VERSION=dev IMAGE_TAG=$$(VERSION)'
-	@echo '构建: PLATFORM=linux/amd64 APT_MIRROR=http://deb.debian.org DOCKER_BUILD_ARGS=...'
+	@echo '构建: PLATFORM=linux/amd64 APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn DOCKER_BUILD_ARGS=...'
 	@echo 'npm: NPM_REGISTRY=https://registry.npmjs.org NPM_FETCH_TIMEOUT=60000（毫秒）'
 	@echo 'Helm: VALUES=/path/to/values.yaml RELEASE=huobao-drama NAMESPACE=huobao-drama'
 

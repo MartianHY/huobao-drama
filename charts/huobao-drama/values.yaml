@@ -8,7 +8,9 @@ image:
   tag: ""
   digest: ""
   pullPolicy: IfNotPresent
-imagePullSecrets: []
+# 拉取凭据需预先创建在 release 所在的 namespace；公开仓库可设为 []。
+imagePullSecrets:
+  - name: harbor-secret
 nameOverride: ""
 fullnameOverride: ""
 
