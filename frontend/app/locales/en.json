@@ -812,6 +812,7 @@
       "noBoundRefs": "No bound assets (bind in the center \"References\" panel)"
     },
     "tasks": {
+      "deleteFailed": "Delete record",
       "queued": "Queued",
       "cancelled": "Cancelled",
       "queuedCount": "{n} queued",
@@ -820,7 +821,7 @@
       "retry": "Retry",
       "cancelHint": "Cancel a local queued task before it is submitted upstream.",
       "title": "Generation Tasks",
-      "meta": "Newest first · {n} tasks",
+      "meta": "Active tasks first · {n} tasks",
       "emptyTitle": "No generation tasks",
       "emptyDesc": "Tasks will appear here automatically after you trigger image/video generation in the assets, storyboard or video steps.",
       "duration": "took {dur}",

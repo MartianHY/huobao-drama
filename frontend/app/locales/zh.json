@@ -812,6 +812,7 @@
       "noBoundRefs": "暂无绑定素材（在中间「参考素材」区点击绑定）"
     },
     "tasks": {
+      "deleteFailed": "删除记录",
       "queued": "排队中",
       "cancelled": "已取消",
       "queuedCount": "{n} 排队中",
@@ -820,7 +821,7 @@
       "retry": "重试",
       "cancelHint": "仅取消尚未提交上游的本地排队任务。",
       "title": "生成任务列表",
-      "meta": "按创建时间倒序 · {n} 个任务",
+      "meta": "生成中置顶 · {n} 个任务",
       "emptyTitle": "暂无生成任务",
       "emptyDesc": "在资产、分镜或视频步骤中触发图片 / 视频生成后,任务会自动出现在这里。",
       "duration": "耗时 {dur}",

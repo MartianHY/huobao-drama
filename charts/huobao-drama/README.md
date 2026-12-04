@@ -127,6 +127,18 @@ helm upgrade --install huobao-drama ./charts/huobao-drama \
 
 先等待生成任务结束并备份完整 `/app/data`，再更新配置文件中的 `image.tag`（或 digest），执行第 4 节的 `helm upgrade --install` 命令。Kubernetes 不部署 Watchtower，也不挂载 Docker socket；镜像更新统一由 Helm 管理。
 
+已有 release 可在项目根目录一键升级：
+
+```bash
+make deploy
+# 或指定应用版本、镜像标签与架构；APT 主源默认使用清华源。
+make deploy VERSION=20261204-2 PLATFORM=linux/amd64
+```
+
+依次执行 `git pull --ff-only`、`make docker` 构建推送、`helm upgrade --reuse-values --wait`。部署默认版本取自拉取后的 Git 提交号，同时用于应用版本和镜像标签；命令行 `VERSION`、`IMAGE_TAG` 可覆盖。原有 `make docker` 默认 `VERSION=dev` 的行为保持不变。任一步失败即停止，不会强制重置或暂存本地修改。提前登录 Harbor，准备同 namespace 中的 `harbor-secret`，并配置 Git 上游和 kubectl 上下文。
+
+默认 `RELEASE=huobao-drama`、`NAMESPACE=huobao-drama`、`deployTimeout=15m`。升级保留线上 values，覆盖镜像仓库、标签及 `imagePullSecrets[0].name`，并清空旧 `image.digest`，确保新标签生效。`VALUES` 不参与此升级流程；需要修改其他配置或初次部署时，仍使用前面的 `helm upgrade --install -f ...` 命令。执行前等待生成任务结束并备份数据。
+
 ```bash
 helm -n huobao-drama history huobao-drama
 # 将 1 替换为实际要回退到的 revision。

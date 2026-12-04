@@ -1,12 +1,22 @@
 import { Hono } from 'hono'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { db, schema } from '../db/index.js'
-import { success, badRequest } from '../utils/response.js'
+import { success, badRequest, now } from '../utils/response.js'
 import { mergeEpisodeVideos } from '../services/ffmpeg-merge.js'
 import { toSnakeCase } from '../utils/transform.js'
 import { logTaskError, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 const app = new Hono()
+
+// 仅移除失败的拼接记录，不删除分镜或媒体文件。
+app.delete('/merges/:id', c => {
+  const id = Number(c.req.param('id'))
+  const record = db.select().from(schema.videoMerges).where(eq(schema.videoMerges.id, id)).get()
+  if (!record || record.deletedAt) return success(c)
+  if (record.status !== 'failed') return badRequest(c, '只能删除失败的拼接记录，请刷新列表')
+  db.update(schema.videoMerges).set({ deletedAt: now() }).where(eq(schema.videoMerges.id, id)).run()
+  return success(c)
+})
 
 // POST /episodes/:id/merge — 拼接镜头视频(body.storyboard_ids 可选,只拼所选)
 app.post('/episodes/:id/merge', async (c) => {
@@ -36,11 +46,9 @@ app.post('/episodes/:id/merge', async (c) => {
 // GET /episodes/:id/merge — 查询最新拼接状态
 app.get('/episodes/:id/merge', async (c) => {
   const episodeId = Number(c.req.param('id'))
-  const merges = await db.select().from(schema.videoMerges)
-    .where(eq(schema.videoMerges.episodeId, episodeId))
-
-
-  const latest = merges[merges.length - 1]
+  const [latest] = await db.select().from(schema.videoMerges)
+    .where(and(eq(schema.videoMerges.episodeId, episodeId), isNull(schema.videoMerges.deletedAt)))
+    .orderBy(desc(schema.videoMerges.id)).limit(1)
   if (!latest) return success(c, null)
 
   return success(c, toSnakeCase(latest))

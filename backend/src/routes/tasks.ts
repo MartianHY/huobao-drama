@@ -282,9 +282,11 @@ app.get('/', async (c) => {
 // DELETE /tasks/:id
 app.delete('/:id', async (c) => {
   const id = Number(c.req.param('id'))
-  const [task] = await db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id))
+  const task = db.select().from(schema.sysTask).where(eq(schema.sysTask.id, id)).get()
+  // 状态核对与删除同步执行；页面读取失败记录后，任务可能已经恢复运行。
+  if (task && c.req.query('failed_only') === 'true' && task.status !== 'failed') return badRequest(c, '只能删除失败的任务记录，请刷新列表')
   if (task?.status === 'processing') return badRequest(c, '任务运行中，暂不能删除')
-  await db.delete(schema.sysTask).where(eq(schema.sysTask.id, id))
+  db.delete(schema.sysTask).where(eq(schema.sysTask.id, id)).run()
   return success(c)
 })
 

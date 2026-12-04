@@ -1079,10 +1079,11 @@
                   {{ mapError(row.errorMsg) }}
                   <div v-if="row.kind === 'video' && videoModerationHint(row.errorMsg)" class="video-task-error-hint">{{ videoModerationHint(row.errorMsg) }}</div>
                 </div>
-                <div v-if="row.kind !== 'merge'" class="gen-task-actions">
+                <div v-if="row.kind !== 'merge' || row.status === 'failed'" class="gen-task-actions">
                   <button v-if="row.cancellable" class="btn btn-sm" :disabled="taskActionBusy.includes(row.key)" :title="t('episode.tasks.cancelHint')" @click.stop="cancelTaskRow(row)">{{ t('episode.tasks.cancel') }}</button>
-                  <button v-if="row.status === 'failed' || row.status === 'cancelled'" class="btn btn-sm" :disabled="taskActionBusy.includes(row.key)" @click.stop="retryTaskRow(row)">{{ row.recoverable ? t('episode.recovery.restore') : t('episode.tasks.retry') }}</button>
-                  <button v-if="row.errorMsg" class="btn btn-sm" @click.stop="copyTaskDiagnostics(row.id)">{{ t('episode.recovery.diagnostics') }}</button>
+                  <button v-if="row.kind !== 'merge' && (row.status === 'failed' || row.status === 'cancelled')" class="btn btn-sm" :disabled="taskActionBusy.includes(row.key)" @click.stop="retryTaskRow(row)">{{ row.recoverable ? t('episode.recovery.restore') : t('episode.tasks.retry') }}</button>
+                  <button v-if="row.kind !== 'merge' && row.errorMsg" class="btn btn-sm" @click.stop="copyTaskDiagnostics(row.id)">{{ t('episode.recovery.diagnostics') }}</button>
+                  <button v-if="row.status === 'failed'" class="btn btn-sm btn-danger" :disabled="taskActionBusy.includes(row.key)" @click.stop="deleteFailedTaskRow(row)">{{ t('episode.tasks.deleteFailed') }}</button>
                 </div>
               </div>
               <span :class="['video-task-status', 'is-' + genTaskStateClass(row.status)]">
@@ -1461,6 +1462,7 @@ import { api, dramaAPI, episodeAPI, storyboardAPI, characterAPI, sceneAPI, propA
 import { startTour, autoTour } from '~/composables/useTour'
 import { useAgent } from '~/composables/useAgent'
 import { resolveTextModelSelection } from '~/utils/text-model-selection'
+import { compareGenerationTasks } from '~/utils/generation-task-list'
 import { toastError, mapError, MODERATION_RE } from '~/composables/useToast'
 import LocaleSwitcher from '~/components/LocaleSwitcher.vue'
 
@@ -1653,6 +1655,20 @@ async function retryTaskRow(row) {
   taskActionBusy.value.push(row.key)
   try {
     await taskAPI.retry(row.id, forceNew)
+    await refresh()
+  } catch (error) { toastError(error) }
+  finally { taskActionBusy.value = taskActionBusy.value.filter(key => key !== row.key) }
+}
+async function deleteFailedTaskRow(row) {
+  if (row.status !== 'failed' || taskActionBusy.value.includes(row.key)) return
+  taskActionBusy.value.push(row.key)
+  try {
+    if (row.kind === 'merge') await mergeAPI.deleteFailed(row.id)
+    else await taskAPI.deleteFailed(row.id)
+    if (row.kind === 'merge') genMerges.value = genMerges.value.filter(item => item.id !== row.id)
+    else genTasks.value = genTasks.value.filter(item => item.id !== row.id)
+    // 最后一条失败记录删除后，清掉该分镜的内存错误，避免刷新时又恢复旧提示。
+    if (row.storyboardId) delete failedVideoMessages.value[row.storyboardId]
     await refresh()
   } catch (error) { toastError(error) }
   finally { taskActionBusy.value = taskActionBusy.value.filter(key => key !== row.key) }
@@ -2379,7 +2395,7 @@ function genTaskTargetLabel(task) {
   return t('episode.tasks.generic')
 }
 
-// 统一行结构：image / video / merge 三类合并按时间倒序
+// 统一行结构：image / video / merge，生成中置顶、排队其次，其余按创建时间倒序。
 const genTaskRows = computed(() => {
   const taskRows = genTasks.value.map(t => ({
     key: `task-${t.id}`,
@@ -2413,7 +2429,7 @@ const genTaskRows = computed(() => {
     createdAt: m.created_at || '',
     completedAt: m.completed_at || '',
   }))
-  return [...taskRows, ...mergeRows].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+  return [...taskRows, ...mergeRows].sort(compareGenerationTasks)
 })
 
 function genTaskKindLabel(kind) {

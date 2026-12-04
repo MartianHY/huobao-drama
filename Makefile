@@ -19,8 +19,10 @@ RELEASE ?= huobao-drama
 NAMESPACE ?= huobao-drama
 VALUES ?=
 CHART_OUTPUT ?= dist/charts
+deployTimeout ?= 15m
+imagePullSecret ?= harbor-secret
 
-.PHONY: help docker docker-push docker-multiarch helm-lint helm-template helm-package
+.PHONY: help docker docker-push docker-multiarch helm-lint helm-template helm-package deploy deployRelease
 
 help: ## 显示命令及常用参数
 	@awk 'BEGIN {FS = ":.*## "; print "用法: make <target> [VARIABLE=value]"} /^[a-zA-Z-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -28,6 +30,21 @@ help: ## 显示命令及常用参数
 	@echo '构建: PLATFORM=linux/amd64 APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn DOCKER_BUILD_ARGS=...'
 	@echo 'npm: NPM_REGISTRY=https://registry.npmjs.org NPM_FETCH_TIMEOUT=60000（毫秒）'
 	@echo 'Helm: VALUES=/path/to/values.yaml RELEASE=huobao-drama NAMESPACE=huobao-drama'
+	@echo '部署: make deploy 默认使用拉取后的 Git 提交号，也可指定 VERSION=20261204-2'
+
+# 拉取后重新读取 Makefile，确保默认版本取自更新后的 HEAD。
+deploy: ## 拉取代码、构建推送并升级现有 Helm release（保留线上配置）
+	git pull --ff-only
+	$(MAKE) deployRelease
+
+# 仅部署流程覆盖 dev 默认值；命令行 VERSION 仍优先。
+deployRelease: VERSION = $(shell git rev-parse --short=12 HEAD)
+deployRelease:
+	$(MAKE) docker VERSION="$(VERSION)" IMAGE_TAG="$(IMAGE_TAG)"
+	$(HELM) upgrade "$(RELEASE)" "$(CHART)" --namespace "$(NAMESPACE)" --reuse-values \
+	  --set-string 'image.repository=$(IMAGE_REPOSITORY)' --set-string 'image.tag=$(IMAGE_TAG)' \
+	  --set-string 'image.digest=' --set-string 'imagePullSecrets[0].name=$(imagePullSecret)' \
+	  --wait --timeout "$(deployTimeout)"
 
 docker: ## 构建并推送单架构镜像到自建仓库（需先 docker login）
 	$(DOCKER) build --file "$(DOCKERFILE)" --tag "$(IMAGE)" $(if $(PLATFORM),--platform "$(PLATFORM)") $(IMAGE_BUILD_ARGS) $(DOCKER_BUILD_ARGS) .
